@@ -3,6 +3,23 @@
 Tugas Kriptografi: aplikasi Streamlit untuk mengenkripsi dan mendekripsi teks,
 gambar, suara, video, dan dokumen (PDF, Word, Excel, PowerPoint, dll.) dengan algoritma RSA yang **diimplementasikan sendiri dari nol**.
 
+![Enkripsi gambar: gambar asli, ciphertext sebagai noise, dan analisis entropi](docs/screenshots/3-gambar.png)
+
+## Tampilan
+
+**Pembangkitan kunci**: parameter p, q, n, φ(n), e, d beserta verifikasinya.
+
+![Tab Kunci](docs/screenshots/1-kunci.png)
+
+**Enkripsi teks**: ciphertext Base64, histogram byte, dan entropi sebelum/sesudah enkripsi.
+
+![Tab Teks](docs/screenshots/2-teks.png)
+
+**Enkripsi dan dekripsi dokumen**: format DOCX dikenali dari tanda tangan `PK`. Setelah
+dienkripsi formatnya tidak dikenali lagi, dan setelah didekripsi file kembali identik (SHA-256 cocok).
+
+![Tab Dokumen](docs/screenshots/4-dokumen.png)
+
 ## Menjalankan
 
 ```bash

@@ -63,7 +63,8 @@ def noise_image(ciphertext: bytes, aspect: tuple[int, int] = (1, 1)) -> Image.Im
     w = max(1, int(w0 * scale))
     h = max(1, n_pixels // w)
     img = Image.frombytes("RGB", (w, h), data[: w * h * 3])
-    display_w = min(DISPLAY_WIDTH, max(w, w0))
+    # Selalu diperbesar ke lebar tampilan agar ciphertext kecil tidak dihaluskan (blur) oleh browser
+    display_w = DISPLAY_WIDTH
     display_h = max(1, round(display_w * h / w))
     return img.resize((display_w, display_h), Image.NEAREST)
 

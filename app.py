@@ -455,7 +455,7 @@ def document_info(data: bytes) -> None:
     text = visual.document_text(data)
     if text:
         st.caption("Cuplikan isi dokumen")
-        st.code(text, language=None, wrap_lines=True, height=240)
+        st.code(text, language=None, wrap_lines=True, height=240 if text.count("\n") > 10 else "content")
     elif data.startswith(b"%PDF-"):
         st.caption("Cuplikan teks tidak ditampilkan untuk PDF (isinya terkompresi).")
 
@@ -467,7 +467,7 @@ def document_original(data: bytes, mime: str | None) -> None:
 def document_cipher(data: bytes, ciphertext: bytes) -> None:
     st.markdown(f"Format terdeteksi: **{visual.detect_format(ciphertext)}**")
     st.caption(f"8 byte pertama: `{ciphertext[:8].hex(' ')}`")
-    st.image(visual.noise_image(ciphertext, (3, 4)), width="stretch")
+    st.image(visual.noise_image(ciphertext, (4, 3)), width="stretch")
     st.caption(
         "Tanda tangan file (mis. `%PDF-` pada PDF, `PK` pada DOCX/XLSX/PPTX) ikut teracak, "
         "sehingga aplikasi seperti Word atau pembaca PDF tidak bisa membukanya."
