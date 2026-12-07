@@ -1,0 +1,78 @@
+# Aplikasi Enkripsi RSA (Teks, Gambar, Suara, Video, Dokumen)
+
+Tugas Kriptografi: aplikasi Streamlit untuk mengenkripsi dan mendekripsi teks,
+gambar, suara, video, dan dokumen (PDF, Word, Excel, PowerPoint, dll.) dengan algoritma RSA yang **diimplementasikan sendiri dari nol**.
+
+## Menjalankan
+
+```bash
+python -m venv .venv            # atau: uv venv
+source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Buka http://localhost:8501. Alur pemakaian:
+
+1. Tab **Kunci**: bangkitkan pasangan kunci (atau muat dari file `.json`)
+2. Tab **Teks / Gambar / Suara / Video / Dokumen**: unggah file, pilih mode, tekan **Enkripsi**,
+   lalu unduh file `.rsaenc`
+3. Di bagian **Dekripsi** pada tab yang sama: unggah file `.rsaenc` untuk mengembalikannya.
+   Aplikasi membandingkan SHA-256 untuk membuktikan hasilnya identik dengan file asli.
+
+Contoh file untuk demo ada di folder `contoh/`. `gambar.bmp` paling bagus untuk
+memperlihatkan perubahan entropi karena formatnya tidak terkompresi. `dokumen.pdf` dan
+`dokumen.docx` memperlihatkan bahwa tanda tangan file (`%PDF-`, `PK`) ikut teracak sehingga
+dokumen terenkripsi tidak bisa dibuka oleh Word atau pembaca PDF.
+
+Jalankan tes: `pytest -q tests`
+
+## Struktur
+
+| File | Isi |
+|---|---|
+| `rsa_core.py` | RSA dari nol: square-and-multiply, Euclid diperluas, Miller-Rabin, pembangkitan kunci, dekripsi CRT, padding PKCS#1 v1.5, enkripsi per blok |
+| `hybrid.py` | Mode hibrid: isi file dienkripsi AES-256-GCM, kunci sesinya dienkripsi dengan RSA |
+| `container.py` | Format file `.rsaenc` (header, mode, fingerprint kunci, metadata terenkripsi) |
+| `visual.py` | Visualisasi ciphertext sebagai gambar/suara, histogram byte, entropi, hexdump, deteksi format dokumen dan cuplikan teks DOCX/XLSX/PPTX |
+| `app.py` | Antarmuka Streamlit |
+| `tests/test_rsa.py` | Pengujian unit |
+
+## Cara kerja RSA
+
+**Pembangkitan kunci**
+1. Bangkitkan dua bilangan prima acak `p` dan `q` (uji Miller-Rabin, 40 ronde)
+2. `n = p × q`, `φ(n) = (p − 1)(q − 1)`
+3. `e = 65537`, dengan syarat `gcd(e, φ(n)) = 1`
+4. `d = e⁻¹ mod φ(n)` (algoritma Euclid diperluas)
+
+Kunci publik = `(n, e)`, kunci privat = `(n, d)`.
+
+**Enkripsi / dekripsi**: `c = mᵉ mod n` dan `m = cᵈ mod n`. Dekripsi memakai
+Chinese Remainder Theorem (CRT) sehingga sekitar 3–4x lebih cepat, dengan hasil yang sama.
+
+**Padding**: setiap blok diberi padding PKCS#1 v1.5 (`00 02 [≥8 byte acak] 00 [data]`).
+Tanpa padding, RSA bersifat deterministik: pesan yang sama selalu menghasilkan
+ciphertext yang sama dan bisa ditebak.
+
+## Dua mode enkripsi
+
+| | RSA murni | Hibrid RSA + AES |
+|---|---|---|
+| Cara kerja | Data dipecah per blok (k − 11 byte), setiap blok dienkripsi RSA | File dienkripsi AES-256-GCM; hanya kunci sesi 32 byte yang dienkripsi RSA |
+| Kecepatan dekripsi (kunci 2048 bit) | ±30 detik per MB | Instan |
+| Ukuran hasil | ±5% lebih besar | Tambahan beberapa ratus byte |
+| Integritas | Padding diperiksa | Tag GCM mendeteksi file yang diubah |
+
+Mode hibrid adalah cara RSA dipakai di dunia nyata (TLS, PGP, S/MIME). AES diambil
+dari library `pycryptodome`; seluruh bagian RSA ditulis sendiri.
+
+## Keterbatasan (untuk laporan)
+
+- Aplikasi ini untuk pembelajaran. Implementasinya tidak *constant-time*, sehingga rentan
+  terhadap serangan timing.
+- Padding PKCS#1 v1.5 dipilih karena sederhana. Standar modern merekomendasikan OAEP,
+  karena PKCS#1 v1.5 rentan terhadap serangan padding oracle (Bleichenbacher).
+- Mode RSA murni lambat untuk file besar. Itulah alasan RSA di dunia nyata hanya
+  dipakai untuk mengenkripsi kunci simetris.
+- Kunci privat disimpan sebagai JSON tanpa kata sandi.

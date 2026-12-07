@@ -1,0 +1,6 @@
+streamlit>=1.50
+pillow
+numpy
+pandas
+pycryptodome
+pytest
