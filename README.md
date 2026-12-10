@@ -112,8 +112,9 @@ untuk melihat pengaruh ukuran file terhadap kinerja RSA:
 4. Tekan **Jalankan uji batch**.
 
 Hasilnya: grafik ukuran file vs waktu enkripsi/dekripsi (skala log), tabel per file (ukuran asli dan
-terenkripsi, overhead, waktu, kecepatan, entropi, kecocokan SHA-256), temuan otomatis, serta unduhan
-**CSV** (langsung terbaca di Excel berbahasa Indonesia) dan **ZIP** berisi semua file `.rsaenc`.
+terenkripsi, overhead, waktu, kecepatan, entropi, kecocokan SHA-256), dan temuan otomatis. Tersedia tiga
+unduhan: **CSV** (langsung terbaca di Excel berbahasa Indonesia), **ZIP plaintext** (file asli), dan
+**ZIP terenkripsi** (semua file `.rsaenc`). File plaintext uji otomatis juga bisa diunduh sebelum uji dijalankan.
 
 ## Keterbatasan (untuk laporan)
 

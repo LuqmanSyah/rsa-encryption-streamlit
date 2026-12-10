@@ -187,8 +187,13 @@ def test_batch_run_both_modes(key):
     assert len(blobs) == 5
     for name, blob in blobs.items():
         assert container.open_(blob, key).sha256_ok, name
-    names = zipfile_names(batch.to_zip(blobs, batch.to_csv(df)))
+    names = zipfile_names(batch.encrypted_zip(blobs, batch.to_csv(df)))
     assert "hasil_uji_batch.csv" in names and len(names) == 6
+    import io
+    import zipfile
+    with zipfile.ZipFile(io.BytesIO(batch.plaintext_zip(files))) as z:
+        assert z.namelist() == [f.name for f in files]
+        assert z.read("uji_02_4KB.txt") == files[1].data
 
 
 def test_batch_encrypt_only(key):

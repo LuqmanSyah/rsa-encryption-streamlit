@@ -649,6 +649,16 @@ def batch_discussion(df) -> None:
     )
 
 
+@st.cache_data(show_spinner=False)
+def cached_test_files(preset: str) -> list[batch.BatchFile]:
+    return batch.generate_test_files(batch.PRESETS[preset])
+
+
+@st.cache_data(show_spinner=False)
+def cached_plaintext_zip(preset: str) -> bytes:
+    return batch.plaintext_zip(cached_test_files(preset))
+
+
 with tab_batch:
     st.subheader("Uji batch: enkripsi hingga 10 file sekaligus")
     st.caption(
@@ -666,7 +676,12 @@ with tab_batch:
             + ", ".join(batch.size_label(kb * batch.KB) for kb in sizes)
             + ". Isinya sama setiap kali dibuat, sehingga percobaan bisa diulang."
         )
-        files = batch.generate_test_files(sizes)
+        files = cached_test_files(preset)
+        st.download_button(
+            "Unduh 10 file plaintext uji (ZIP)", cached_plaintext_zip(preset),
+            file_name="plaintext_uji_batch.zip", mime="application/zip", key="batch_plain_pre",
+            help="File asli sebelum dienkripsi, untuk diperiksa atau dipakai di aplikasi lain.",
+        )
     else:
         uploads = st.file_uploader(
             f"Pilih hingga {batch.MAX_FILES} file (jenis apa saja)", accept_multiple_files=True, key="batch_up"
@@ -736,10 +751,12 @@ with tab_batch:
             finally:
                 bar.empty()
             csv = batch.to_csv(df)
-            st.session_state.batch_enc = (df, csv, batch.to_zip(blobs, csv))
+            st.session_state.batch_enc = (
+                df, csv, batch.plaintext_zip(files), batch.encrypted_zip(blobs, csv)
+            )
 
     if stored := st.session_state.get("batch_enc"):
-        df, csv, zip_bytes = stored
+        df, csv, plain_zip, enc_zip = stored
         st.divider()
         st.subheader("Hasil uji")
         done = df[df["Waktu enkripsi (s)"].notna()].copy()
@@ -785,12 +802,16 @@ with tab_batch:
         )
         batch_discussion(df)
 
-        d1, d2 = st.columns(2)
+        d1, d2, d3 = st.columns(3)
         d1.download_button(
             "Unduh tabel hasil (CSV)", csv, file_name="hasil_uji_batch.csv", mime="text/csv", type="primary",
             help="Pemisah titik koma dan koma desimal, langsung terbaca di Excel berbahasa Indonesia.",
         )
         d2.download_button(
-            "Unduh semua file terenkripsi (ZIP)", zip_bytes, file_name="hasil_uji_batch.zip",
-            mime="application/zip", help="Berisi semua file .rsaenc ditambah tabel CSV.",
+            "Unduh file plaintext (ZIP)", plain_zip, file_name="plaintext_uji_batch.zip",
+            mime="application/zip", help="File asli yang diuji, sebelum dienkripsi.",
+        )
+        d3.download_button(
+            "Unduh file terenkripsi (ZIP)", enc_zip, file_name="terenkripsi_uji_batch.zip",
+            mime="application/zip", help="Semua file .rsaenc ditambah tabel CSV.",
         )

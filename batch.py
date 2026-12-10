@@ -173,11 +173,18 @@ def to_csv(df: pd.DataFrame) -> bytes:
     return df.to_csv(index=False, sep=";", decimal=",", float_format="%.6f").encode("utf-8-sig")
 
 
-def to_zip(blobs: dict[str, bytes], csv: bytes) -> bytes:
+def to_zip(entries: dict[str, bytes], compress: bool = False) -> bytes:
+    """ZIP dari {nama: isi}. Ciphertext tidak bisa dikompres, jadi defaultnya disimpan apa adanya."""
     buf = io.BytesIO()
-    # Ciphertext tidak bisa dikompres, jadi disimpan apa adanya (lebih cepat)
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
-        z.writestr("hasil_uji_batch.csv", csv)
-        for name, blob in blobs.items():
-            z.writestr(name, blob)
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
     return buf.getvalue()
+
+
+def plaintext_zip(files: list[BatchFile]) -> bytes:
+    return to_zip({f.name: f.data for f in files}, compress=True)
+
+
+def encrypted_zip(blobs: dict[str, bytes], csv: bytes) -> bytes:
+    return to_zip({"hasil_uji_batch.csv": csv, **blobs})
