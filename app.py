@@ -10,13 +10,17 @@ import binascii
 import secrets
 import time
 
+import altair as alt
 import streamlit as st
 
+import batch
 import container
 import rsa_core
 import visual
 
 SERIES_COLOR = "#257de0"
+# Warna tetap per mode (slot kategori 1 dan 2), tidak bergantung urutan data
+MODE_COLORS = {"RSA murni": "#257de0", "Hibrid": "#f47230"}
 
 st.set_page_config(page_title="Aplikasi Enkripsi RSA", page_icon=":material/lock:", layout="wide")
 
@@ -205,9 +209,10 @@ with st.sidebar:
     )
 
 
-tab_key, tab_text, tab_img, tab_audio, tab_video, tab_doc = st.tabs(
+tab_key, tab_text, tab_img, tab_audio, tab_video, tab_doc, tab_batch = st.tabs(
     [":material/key: Kunci", ":material/notes: Teks", ":material/image: Gambar",
-     ":material/music_note: Suara", ":material/movie: Video", ":material/description: Dokumen"]
+     ":material/music_note: Suara", ":material/movie: Video", ":material/description: Dokumen",
+     ":material/science: Uji Batch"]
 )
 
 # ---------------------------------------------------------------------------
@@ -575,3 +580,217 @@ with tab_video:
 with tab_doc:
     media_tab("doc", "dokumen", DOC_TYPES, container.MODE_HYBRID,
               document_original, document_cipher, document_decrypted)
+
+
+# ---------------------------------------------------------------------------
+# Tab Uji Batch
+# ---------------------------------------------------------------------------
+
+def batch_chart(df, y: str, title: str) -> alt.Chart:
+    """Ukuran file vs waktu, skala logaritmik di kedua sumbu."""
+    modes = [m for m in MODE_COLORS if m in set(df["Mode"])]
+    base = alt.Chart(df, title=title).encode(
+        x=alt.X("Ukuran (KB):Q", scale=alt.Scale(type="log"), title="Ukuran file asli (KB, skala log)"),
+        y=alt.Y(f"{y}:Q", scale=alt.Scale(type="log"), title="Waktu (detik, skala log)"),
+        color=alt.Color(
+            "Mode:N", scale=alt.Scale(domain=modes, range=[MODE_COLORS[m] for m in modes]),
+            legend=alt.Legend(orient="top", title=None),
+        ),
+        tooltip=[
+            alt.Tooltip("File:N"), alt.Tooltip("Mode:N"),
+            alt.Tooltip("Ukuran (KB):Q", format=",.1f"), alt.Tooltip(f"{y}:Q", format=",.4f"),
+        ],
+    )
+    lines = base.mark_line(strokeWidth=2)
+    points = base.mark_point(filled=True, size=64, opacity=1, stroke="white", strokeWidth=2)
+    return (lines + points).properties(height=300)
+
+
+def batch_discussion(df) -> None:
+    """Ringkasan temuan otomatis untuk bahan pembahasan."""
+    notes = []
+    done = df[df["Waktu enkripsi (s)"].notna()]
+    both = done.pivot_table(index="File", columns="Mode", values=["Waktu dekripsi (s)", "Ukuran asli (byte)"])
+    if "Waktu dekripsi (s)" in both and {"RSA murni", "Hibrid"} <= set(both["Waktu dekripsi (s)"].columns):
+        t = both["Waktu dekripsi (s)"].dropna()
+        if not t.empty:
+            name = both["Ukuran asli (byte)"]["RSA murni"].loc[t.index].idxmax()
+            ratio = t.loc[name, "RSA murni"] / max(t.loc[name, "Hibrid"], 1e-9)
+            notes.append(
+                f"Pada file terbesar yang diuji kedua mode (**{name}**), dekripsi RSA murni "
+                f"**{ratio:,.0f}× lebih lambat** daripada hibrid."
+            )
+    pure = done[(done["Mode"] == "RSA murni") & done["Waktu dekripsi (s)"].notna()]
+    if len(pure) >= 2:
+        ratio = (pure["Waktu dekripsi (s)"] / pure["Waktu enkripsi (s)"]).median()
+        notes.append(
+            f"Pada RSA murni, dekripsi rata-rata **{ratio:,.0f}× lebih lambat** daripada enkripsi: "
+            f"eksponen privat d sebesar ukuran kunci, sedangkan e hanya 65537."
+        )
+    for mode, group in done.groupby("Mode"):
+        big = group.loc[group["Ukuran asli (byte)"].idxmax()]
+        notes.append(
+            f"Overhead {mode} pada file terbesar ({big['File']}): **{big['Overhead (%)']:.2f}%**."
+        )
+    if "Entropi ciphertext" in done and not done.empty:
+        notes.append(
+            f"Entropi ciphertext berkisar **{done['Entropi ciphertext'].min():.4f}–"
+            f"{done['Entropi ciphertext'].max():.4f}** bit/byte (maksimal 8), "
+            f"dari entropi asli {done['Entropi asli'].min():.2f}–{done['Entropi asli'].max():.2f}."
+        )
+    if notes:
+        st.markdown("**Temuan otomatis**\n\n" + "\n".join(f"- {n}" for n in notes))
+    st.caption(
+        "Overhead file kecil terlihat besar karena file .rsaenc juga menyimpan header (17 byte) dan "
+        "metadata terenkripsi (nama file, tipe, ukuran, SHA-256). Pada RSA murni, setiap blok "
+        "data k − 11 byte menjadi k byte ciphertext, sehingga overhead mendekati 11/(k − 11). "
+        "Waktu dekripsi hibrid hampir datar untuk file kecil karena didominasi satu operasi RSA "
+        "(membuka kunci sesi AES); AES sendiri sangat cepat."
+    )
+
+
+with tab_batch:
+    st.subheader("Uji batch: enkripsi hingga 10 file sekaligus")
+    st.caption(
+        "Setiap file dienkripsi lalu didekripsi kembali dengan kunci aktif. Waktu, ukuran, overhead, "
+        "entropi, dan kecocokan SHA-256 dicatat untuk membandingkan pengaruh ukuran file dan mode enkripsi."
+    )
+    source = st.radio("Sumber file", ["File uji otomatis", "Upload file sendiri"], horizontal=True, key="batch_src")
+
+    files: list[batch.BatchFile] = []
+    if source == "File uji otomatis":
+        preset = st.selectbox("Rangkaian ukuran", list(batch.PRESETS), key="batch_preset")
+        sizes = batch.PRESETS[preset]
+        st.caption(
+            "10 file teks (.txt) dibuat otomatis dengan ukuran: "
+            + ", ".join(batch.size_label(kb * batch.KB) for kb in sizes)
+            + ". Isinya sama setiap kali dibuat, sehingga percobaan bisa diulang."
+        )
+        files = batch.generate_test_files(sizes)
+    else:
+        uploads = st.file_uploader(
+            f"Pilih hingga {batch.MAX_FILES} file (jenis apa saja)", accept_multiple_files=True, key="batch_up"
+        )
+        if len(uploads) > batch.MAX_FILES:
+            st.warning(f"{len(uploads)} file dipilih; hanya {batch.MAX_FILES} file pertama yang diuji.")
+        files = [
+            batch.BatchFile(u.name, u.getvalue(), u.type or "application/octet-stream")
+            for u in uploads[: batch.MAX_FILES]
+        ]
+        if files:
+            st.caption(
+                "Ukuran: " + ", ".join(f"{f.name} ({fmt_bytes(len(f.data))})" for f in files)
+            )
+
+    modes = st.pills(
+        "Mode yang diuji", [container.MODE_PURE, container.MODE_HYBRID],
+        default=[container.MODE_PURE, container.MODE_HYBRID], selection_mode="multi",
+        format_func=batch.MODE_SHORT.get, key="batch_modes",
+    )
+    modes = sorted(modes)
+
+    pure_limit = None
+    if container.MODE_PURE in modes:
+        limit_mb = st.number_input(
+            "Batas ukuran file untuk RSA murni (MB)", min_value=0.01, max_value=100.0, value=1.0, step=0.5,
+            key="batch_limit",
+            help="File yang lebih besar dilewati untuk mode RSA murni karena dekripsinya sangat lambat. "
+                 "Mode hibrid tetap menguji semua file.",
+        )
+        pure_limit = int(limit_mb * 1024 * 1024)
+
+    repeat = st.number_input(
+        "Ulangi setiap pengukuran (diambil median)", min_value=1, max_value=10, value=1, key="batch_repeat",
+        help="Pengulangan mengurangi gangguan dari proses lain di komputer. Waktu total ikut berlipat.",
+    )
+    measure_dec = st.checkbox("Ukur juga dekripsi dan cek SHA-256", value=True, key="batch_measure_dec")
+    batch_pw = decrypt_password_input("batch") if measure_dec else None
+
+    pub = st.session_state.pub
+    if pub is not None and files and container.MODE_PURE in modes and st.session_state.block_ms:
+        est = sum(
+            batch.estimate_seconds(len(f.data), container.MODE_PURE, pub, st.session_state.block_ms)
+            for f in files if pure_limit is None or len(f.data) <= pure_limit
+        ) * repeat
+        if measure_dec:
+            msg = f"Perkiraan lama dekripsi RSA murni untuk semua file: ±{est:,.0f} detik."
+            (st.warning if est > 120 else st.caption)(
+                msg + (" Turunkan batas ukuran atau pakai kunci 1024 bit agar lebih cepat." if est > 120 else "")
+            )
+
+    if st.button("Jalankan uji batch", type="primary", disabled=not files or not modes, key="batch_run") \
+            and (pub := require_pub()):
+        priv = None
+        ok = True
+        if measure_dec:
+            header = container.MAGIC + bytes([container.MODE_PURE]) + pub.fingerprint()
+            priv = resolve_priv(header, batch_pw)
+            ok = priv is not None
+        if ok:
+            bar = st.progress(0.0, text="Memulai…")
+            try:
+                df, blobs = batch.run(
+                    files, modes, pub, priv, pure_limit, int(repeat),
+                    lambda frac, label: bar.progress(min(frac, 1.0), text=f"{label} ({frac:.0%})"),
+                )
+            finally:
+                bar.empty()
+            csv = batch.to_csv(df)
+            st.session_state.batch_enc = (df, csv, batch.to_zip(blobs, csv))
+
+    if stored := st.session_state.get("batch_enc"):
+        df, csv, zip_bytes = stored
+        st.divider()
+        st.subheader("Hasil uji")
+        done = df[df["Waktu enkripsi (s)"].notna()].copy()
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("File diuji", df["File"].nunique())
+        m2.metric("Total waktu enkripsi", f"{done['Waktu enkripsi (s)'].sum():.3f} s")
+        if done["Waktu dekripsi (s)"].notna().any():
+            m3.metric("Total waktu dekripsi", f"{done['Waktu dekripsi (s)'].sum():.3f} s")
+            n_ok = int(done["SHA-256 cocok"].fillna(False).astype(bool).sum())
+            m4.metric("SHA-256 cocok", f"{n_ok} / {len(done)}")
+        skipped = df["Status"].str.startswith("Dilewati").sum()
+        if skipped:
+            st.info(f"{skipped} pengujian RSA murni dilewati karena file melebihi batas ukuran.")
+        if not done.empty and not done["SHA-256 cocok"].dropna().all():
+            st.error("Ada file yang hasil dekripsinya tidak identik dengan aslinya. Lihat kolom Status.")
+
+        done["Ukuran (KB)"] = done["Ukuran asli (byte)"] / batch.KB
+        c1, c2 = st.columns(2)
+        c1.altair_chart(batch_chart(done, "Waktu enkripsi (s)", "Waktu enkripsi"), width="stretch")
+        if done["Waktu dekripsi (s)"].notna().any():
+            c2.altair_chart(
+                batch_chart(done[done["Waktu dekripsi (s)"].notna()], "Waktu dekripsi (s)", "Waktu dekripsi"),
+                width="stretch",
+            )
+        st.caption(
+            "Kedua sumbu memakai skala logaritmik. Garis yang naik dengan kemiringan 45° berarti waktu "
+            "bertambah sebanding (linear) dengan ukuran file."
+        )
+
+        st.dataframe(
+            df, hide_index=True, width="stretch",
+            column_config={
+                "Ukuran asli (byte)": st.column_config.NumberColumn(format="localized"),
+                "Ukuran terenkripsi (byte)": st.column_config.NumberColumn(format="localized"),
+                "Overhead (%)": st.column_config.NumberColumn(format="%.2f"),
+                "Waktu enkripsi (s)": st.column_config.NumberColumn(format="%.4f"),
+                "Waktu dekripsi (s)": st.column_config.NumberColumn(format="%.4f"),
+                "Kecepatan enkripsi (KB/s)": st.column_config.NumberColumn(format="%.1f"),
+                "Kecepatan dekripsi (KB/s)": st.column_config.NumberColumn(format="%.1f"),
+                "Entropi asli": st.column_config.NumberColumn(format="%.4f"),
+                "Entropi ciphertext": st.column_config.NumberColumn(format="%.4f"),
+            },
+        )
+        batch_discussion(df)
+
+        d1, d2 = st.columns(2)
+        d1.download_button(
+            "Unduh tabel hasil (CSV)", csv, file_name="hasil_uji_batch.csv", mime="text/csv", type="primary",
+            help="Pemisah titik koma dan koma desimal, langsung terbaca di Excel berbahasa Indonesia.",
+        )
+        d2.download_button(
+            "Unduh semua file terenkripsi (ZIP)", zip_bytes, file_name="hasil_uji_batch.zip",
+            mime="application/zip", help="Berisi semua file .rsaenc ditambah tabel CSV.",
+        )

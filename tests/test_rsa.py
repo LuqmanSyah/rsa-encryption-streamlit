@@ -161,3 +161,45 @@ def test_password_key_roundtrip():
 def test_password_too_short():
     with pytest.raises(ValueError):
         rsa_core.keypair_from_password("pendek", 1024)
+
+
+def test_batch_generated_sizes_and_deterministic():
+    import batch
+
+    files = batch.generate_test_files([1, 5, 20])
+    assert [len(f.data) for f in files] == [1024, 5 * 1024, 20 * 1024]
+    assert files[1].name == "uji_02_5KB.txt"
+    assert batch.generate_test_files([5])[0].data == batch.make_text(5 * 1024, seed=1)
+    assert visual.entropy(files[2].data) < 6  # teks, bukan data acak
+
+
+def test_batch_run_both_modes(key):
+    import batch
+
+    files = batch.generate_test_files([1, 4]) + [batch.BatchFile("kosong.bin", b"")]
+    df, blobs = batch.run(files, [container.MODE_PURE, container.MODE_HYBRID], key.public_key, key,
+                          pure_limit=2 * 1024, repeat=2)
+    assert len(df) == 6
+    skipped = df[df["Status"].str.startswith("Dilewati")]
+    assert list(skipped["File"]) == ["uji_02_4KB.txt"] and list(skipped["Mode"]) == ["RSA murni"]
+    done = df[df["Status"] == "Berhasil"]
+    assert len(done) == 5 and done["SHA-256 cocok"].all()
+    assert len(blobs) == 5
+    for name, blob in blobs.items():
+        assert container.open_(blob, key).sha256_ok, name
+    names = zipfile_names(batch.to_zip(blobs, batch.to_csv(df)))
+    assert "hasil_uji_batch.csv" in names and len(names) == 6
+
+
+def test_batch_encrypt_only(key):
+    import batch
+
+    df, _ = batch.run(batch.generate_test_files([1]), [container.MODE_HYBRID], key.public_key, None)
+    assert df.loc[0, "Status"] == "Hanya enkripsi" and df["Waktu dekripsi (s)"].isna().all()
+
+
+def zipfile_names(data: bytes) -> list[str]:
+    import io
+    import zipfile
+
+    return zipfile.ZipFile(io.BytesIO(data)).namelist()

@@ -52,6 +52,7 @@ Jalankan tes: `pytest -q tests`
 | `rsa_core.py` | RSA dari nol: square-and-multiply, Euclid diperluas, Miller-Rabin, pembangkitan kunci, dekripsi CRT, padding PKCS#1 v1.5, enkripsi per blok |
 | `hybrid.py` | Mode hibrid: isi file dienkripsi AES-256-GCM, kunci sesinya dienkripsi dengan RSA |
 | `container.py` | Format file `.rsaenc` (header, mode, fingerprint kunci, metadata terenkripsi) |
+| `batch.py` | Uji batch: membuat file uji berjenjang, mengenkripsi/mendekripsi hingga 10 file sekaligus, tabel hasil, CSV, dan ZIP |
 | `visual.py` | Visualisasi ciphertext sebagai gambar/suara, histogram byte, entropi, hexdump, deteksi format dokumen dan cuplikan teks DOCX/XLSX/PPTX |
 | `app.py` | Antarmuka Streamlit |
 | `tests/test_rsa.py` | Pengujian unit |
@@ -97,6 +98,22 @@ ciphertext yang sama dan bisa ditebak.
 
 Mode hibrid adalah cara RSA dipakai di dunia nyata (TLS, PGP, S/MIME). AES diambil
 dari library `pycryptodome`; seluruh bagian RSA ditulis sendiri.
+
+## Uji batch (bahan penelitian)
+
+Tab **Uji Batch** mengenkripsi lalu mendekripsi hingga 10 file sekaligus dengan ukuran berbeda,
+untuk melihat pengaruh ukuran file terhadap kinerja RSA:
+
+1. Muat atau buat kunci di tab **Kunci**.
+2. Pilih sumber file: **file uji otomatis** (10 file teks berjenjang 1 KB – 1 MB atau 10 KB – 10 MB,
+   isinya selalu sama sehingga percobaan bisa diulang) atau **upload file sendiri**.
+3. Pilih mode yang diuji (RSA murni, hibrid, atau keduanya), batas ukuran untuk RSA murni
+   (file yang lebih besar dilewati karena dekripsinya sangat lambat), dan jumlah pengulangan (median).
+4. Tekan **Jalankan uji batch**.
+
+Hasilnya: grafik ukuran file vs waktu enkripsi/dekripsi (skala log), tabel per file (ukuran asli dan
+terenkripsi, overhead, waktu, kecepatan, entropi, kecocokan SHA-256), temuan otomatis, serta unduhan
+**CSV** (langsung terbaca di Excel berbahasa Indonesia) dan **ZIP** berisi semua file `.rsaenc`.
 
 ## Keterbatasan (untuk laporan)
 
