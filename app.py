@@ -22,6 +22,8 @@ st.set_page_config(page_title="Aplikasi Enkripsi RSA", page_icon=":material/lock
 
 for name in ("priv", "pub", "block_ms"):
     st.session_state.setdefault(name, None)
+# True jika kunci aktif dibuat dari password: dekripsi akan meminta password lagi
+st.session_state.setdefault("pw_key", False)
 
 
 # ---------------------------------------------------------------------------
@@ -42,7 +44,8 @@ def fmt_int(x: int, head: int = 30, tail: int = 10) -> str:
     return f"{s[:head]}…{s[-tail:]}  ({len(s)} digit)"
 
 
-def set_key(key: rsa_core.PublicKey | rsa_core.PrivateKey) -> None:
+def set_key(key: rsa_core.PublicKey | rsa_core.PrivateKey, from_password: bool = False) -> None:
+    st.session_state.pw_key = from_password
     if isinstance(key, rsa_core.PrivateKey):
         st.session_state.priv = key
         st.session_state.pub = key.public_key
@@ -68,10 +71,44 @@ def require_pub() -> rsa_core.PublicKey | None:
     return st.session_state.pub
 
 
-def require_priv() -> rsa_core.PrivateKey | None:
-    if st.session_state.priv is None:
-        st.warning("Dekripsi membutuhkan **kunci privat**. Buat atau muat kunci privat di tab **Kunci**.")
-    return st.session_state.priv
+def decrypt_password_input(prefix: str) -> str | None:
+    """Field password di bagian dekripsi.
+
+    Muncul jika kunci aktif dibuat dari password, atau jika belum ada kunci privat
+    (misalnya hanya kunci publik yang dimuat). Mengembalikan None jika tidak perlu
+    password, yaitu kunci privat acak sudah tersedia.
+    """
+    if st.session_state.priv is not None and not st.session_state.pw_key:
+        return None
+    return st.text_input(
+        "Password kunci privat", type="password", key=f"{prefix}_dec_pw",
+        help="Kunci privat dibuat ulang dari password ini, lalu dicocokkan dengan fingerprint di file.",
+    )
+
+
+def resolve_priv(blob: bytes, password: str | None) -> rsa_core.PrivateKey | None:
+    """Mendapatkan kunci privat untuk mendekripsi `blob`."""
+    if password is None:
+        return st.session_state.priv
+    if not password:
+        st.warning(
+            "Masukkan **password kunci privat**, atau muat file kunci privat di tab **Kunci**."
+        )
+        return None
+    _, fingerprint = container.read_header(blob)
+    pub = st.session_state.pub
+    # Ukuran kunci tidak tersimpan di file: pakai ukuran kunci aktif jika cocok, selain itu coba semua
+    sizes = [pub.bits] if pub is not None and pub.fingerprint() == fingerprint else [1024, 2048, 3072]
+    with st.spinner("Membuat ulang kunci privat dari password…"):
+        for bits in sizes:
+            try:
+                key = rsa_core.keypair_from_password(password, bits)
+            except ValueError:
+                break  # password terlalu pendek, pasti salah
+            if key.fingerprint() == fingerprint:
+                return key
+    st.error("Password salah, atau file ini tidak dienkripsi dengan kunci dari password tersebut.")
+    return None
 
 
 def progress_callback(label: str):
@@ -155,7 +192,10 @@ with st.sidebar:
     else:
         pub = st.session_state.pub
         st.write(f"**{pub.bits} bit**, fingerprint `{pub.fingerprint().hex()}`")
-        st.write("Kunci privat: " + ("tersedia" if st.session_state.priv else "**tidak ada** (hanya bisa enkripsi)"))
+        if st.session_state.pw_key:
+            st.write("Kunci privat: **dari password** (diminta saat dekripsi)")
+        else:
+            st.write("Kunci privat: " + ("tersedia" if st.session_state.priv else "**tidak ada** (dekripsi butuh password)"))
     st.subheader("Mode enkripsi")
     st.markdown(
         "- **RSA murni**: data dipecah per blok, tiap blok dienkripsi `c = mᵉ mod n`. "
@@ -182,13 +222,46 @@ with tab_key:
             "Ukuran kunci (bit)", [1024, 2048, 3072], index=1,
             help="2048 bit adalah standar minimum saat ini. 1024 lebih cepat untuk demo mode RSA murni.",
         )
-        if st.button("Bangkitkan kunci", type="primary"):
-            with st.spinner("Mencari bilangan prima p dan q (Miller-Rabin)…"):
-                start = time.perf_counter()
-                set_key(rsa_core.generate_keypair(bits))
-                st.session_state.keygen_s = time.perf_counter() - start
-            st.toast(f"Kunci {bits} bit berhasil dibuat dalam {st.session_state.keygen_s:.2f} detik")
-            st.rerun()
+        method = st.radio(
+            "Metode", ["Acak", "Dari password"], horizontal=True,
+            help="**Acak**: p dan q dipilih acak oleh komputer, kunci harus disimpan sebagai file.  \n"
+                 "**Dari password**: p dan q diturunkan dari password. Password yang sama selalu "
+                 "menghasilkan pasangan kunci yang sama, jadi kunci privat bisa dibuat ulang kapan saja.",
+        )
+        if method == "Acak":
+            if st.button("Bangkitkan kunci", type="primary"):
+                with st.spinner("Mencari bilangan prima p dan q (Miller-Rabin)…"):
+                    start = time.perf_counter()
+                    set_key(rsa_core.generate_keypair(bits))
+                    st.session_state.keygen_s = time.perf_counter() - start
+                st.toast(f"Kunci {bits} bit berhasil dibuat dalam {st.session_state.keygen_s:.2f} detik")
+                st.rerun()
+        else:
+            st.caption(
+                "password → scrypt → seed → generator deterministik → p, q → n, φ(n), e, d. "
+                "Ingat juga ukuran kuncinya: password sama dengan ukuran berbeda menghasilkan kunci berbeda."
+            )
+            with st.form("pw_form", border=False):
+                pw = st.text_input("Password", type="password")
+                pw2 = st.text_input("Ulangi password", type="password")
+                submitted = st.form_submit_button("Buat kunci dari password", type="primary")
+            if submitted:
+                if pw != pw2:
+                    st.error("Password dan ulangan password tidak sama.")
+                elif len(pw) < rsa_core.MIN_PASSWORD_LEN:
+                    st.error(f"Password minimal {rsa_core.MIN_PASSWORD_LEN} karakter.")
+                else:
+                    with st.spinner("Menurunkan seed dari password lalu mencari p dan q…"):
+                        start = time.perf_counter()
+                        set_key(rsa_core.keypair_from_password(pw, bits), from_password=True)
+                        st.session_state.keygen_s = time.perf_counter() - start
+                    st.toast(f"Kunci {bits} bit dari password dibuat dalam {st.session_state.keygen_s:.2f} detik")
+                    st.rerun()
+            st.warning(
+                "Siapa pun yang tahu atau berhasil menebak password bisa membuat ulang kunci privat Anda. "
+                "Gunakan password panjang dan tidak mudah ditebak.",
+                icon=":material/warning:",
+            )
     with c2:
         st.subheader("Muat kunci dari file")
 
@@ -247,7 +320,9 @@ with tab_key:
             "Unduh kunci publik", pub.to_json(), file_name=f"rsa_{pub.bits}_public.json", mime="application/json",
             help="Boleh dibagikan. Dipakai orang lain untuk mengenkripsi file untuk Anda.",
         )
-        if priv is not None:
+        if st.session_state.pw_key:
+            d2.caption("Kunci privat tidak perlu diunduh: cukup ingat password dan ukuran kuncinya.")
+        elif priv is not None:
             d2.download_button(
                 "Unduh kunci privat", priv.to_json(), file_name=f"rsa_{pub.bits}_private.json",
                 mime="application/json", help="Rahasiakan! Siapa pun yang memilikinya bisa mendekripsi.",
@@ -306,10 +381,13 @@ with tab_text:
     st.divider()
     st.subheader("Dekripsi teks")
     cipher_b64 = st.text_area("Ciphertext (Base64)", height=120, key="text_cipher_in")
-    if st.button("Dekripsi teks", type="primary", disabled=not cipher_b64.strip()) and (priv := require_priv()):
+    text_pw = decrypt_password_input("text")
+    if st.button("Dekripsi teks", type="primary", disabled=not cipher_b64.strip()):
+        st.session_state.text_dec = None
         try:
             blob = base64.b64decode(cipher_b64.strip(), validate=True)
-            st.session_state.text_dec = (cipher_b64, container.open_(blob, priv))
+            if priv := resolve_priv(blob, text_pw):
+                st.session_state.text_dec = (cipher_b64, container.open_(blob, priv))
         except (ValueError, binascii.Error) as exc:
             st.session_state.text_dec = None
             st.error(f"Gagal mendekripsi: {exc}")
@@ -359,14 +437,18 @@ def media_tab(kind: str, label: str, types: list[str], default_mode: int,
     st.subheader(f"Dekripsi {label}")
     g = st.file_uploader("Pilih file terenkripsi (.rsaenc)", type=["rsaenc"], key=f"{kind}_dec_up")
     if g is not None:
-        if st.button(f"Dekripsi {label}", type="primary", key=f"{kind}_dec_btn") and (priv := require_priv()):
-            bar, cb = progress_callback("Mendekripsi…")
+        pw = decrypt_password_input(kind)
+        if st.button(f"Dekripsi {label}", type="primary", key=f"{kind}_dec_btn"):
+            st.session_state[f"{kind}_dec"] = None
             try:
-                st.session_state[f"{kind}_dec"] = (g.file_id, container.open_(g.getvalue(), priv, cb))
+                if priv := resolve_priv(g.getvalue(), pw):
+                    bar, cb = progress_callback("Mendekripsi…")
+                    try:
+                        st.session_state[f"{kind}_dec"] = (g.file_id, container.open_(g.getvalue(), priv, cb))
+                    finally:
+                        bar.empty()
             except ValueError as exc:
-                st.session_state[f"{kind}_dec"] = None
                 st.error(f"Gagal mendekripsi: {exc}")
-            bar.empty()
 
         stored = st.session_state.get(f"{kind}_dec")
         if stored and stored[0] == g.file_id:

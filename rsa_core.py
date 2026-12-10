@@ -6,6 +6,7 @@ Isi modul:
 - egcd / mod_inverse : algoritma Euclid diperluas untuk mencari invers modular
 - is_probable_prime  : uji prima Miller-Rabin
 - generate_keypair   : pembangkitan kunci RSA (p, q, n, phi, e, d)
+- keypair_from_password : kunci RSA deterministik yang diturunkan dari password
 - encrypt_int / decrypt_int : rumus inti RSA  c = m^e mod n,  m = c^d mod n
 - pad / unpad        : padding PKCS#1 v1.5 (tipe 2) agar enkripsi tidak deterministik
 - encrypt_bytes / decrypt_bytes : enkripsi data berukuran bebas, dipecah per blok
@@ -124,13 +125,16 @@ def is_probable_prime(n: int, rounds: int = 40) -> bool:
     return True
 
 
-def generate_prime(bits: int) -> int:
-    """Membangkitkan bilangan prima acak tepat `bits` bit."""
+def generate_prime(bits: int, randbits=secrets.randbits) -> int:
+    """Membangkitkan bilangan prima acak tepat `bits` bit.
+
+    `randbits` adalah sumber bilangan acak; default-nya CSPRNG sistem operasi.
+    """
     if bits < 16:
         raise ValueError("Ukuran prima minimal 16 bit")
     while True:
         # Set 2 bit teratas agar p*q pasti memiliki 2*bits bit; set bit terbawah agar ganjil
-        candidate = secrets.randbits(bits) | (0b11 << (bits - 2)) | 1
+        candidate = randbits(bits) | (0b11 << (bits - 2)) | 1
         if is_probable_prime(candidate):
             return candidate
 
@@ -225,7 +229,7 @@ class PrivateKey:
         )
 
 
-def generate_keypair(bits: int = 2048, e: int = DEFAULT_E) -> PrivateKey:
+def generate_keypair(bits: int = 2048, e: int = DEFAULT_E, randbits=secrets.randbits) -> PrivateKey:
     """Langkah pembangkitan kunci RSA:
     1. Pilih dua bilangan prima besar acak p dan q (p != q)
     2. n = p * q
@@ -238,8 +242,8 @@ def generate_keypair(bits: int = 2048, e: int = DEFAULT_E) -> PrivateKey:
         raise ValueError("Ukuran kunci minimal 512 bit")
     half = bits // 2
     while True:
-        p = generate_prime(half)
-        q = generate_prime(bits - half)
+        p = generate_prime(half, randbits)
+        q = generate_prime(bits - half, randbits)
         if p == q:
             continue
         phi = (p - 1) * (q - 1)
@@ -250,6 +254,49 @@ def generate_keypair(bits: int = 2048, e: int = DEFAULT_E) -> PrivateKey:
             continue
         d = mod_inverse(e, phi)
         return PrivateKey(n=n, e=e, d=d, p=p, q=q)
+
+
+# Salt tetap milik aplikasi ini: password yang sama selalu menghasilkan kunci yang sama.
+PASSWORD_SALT = b"rsa-encryption-streamlit/password-key/v1"
+MIN_PASSWORD_LEN = 8
+
+
+class _HashDRBG:
+    """Generator bilangan acak deterministik: SHA-256(seed || counter).
+
+    Dengan seed yang sama, urutan bit yang dihasilkan selalu sama, sehingga
+    pencarian p dan q (dan akhirnya kunci RSA) juga selalu sama.
+    """
+
+    def __init__(self, seed: bytes):
+        self._seed = seed
+        self._counter = 0
+
+    def randbits(self, k: int) -> int:
+        out = b""
+        while len(out) * 8 < k:
+            out += hashlib.sha256(self._seed + self._counter.to_bytes(8, "big")).digest()
+            self._counter += 1
+        return int.from_bytes(out, "big") >> (len(out) * 8 - k)
+
+
+def password_seed(password: str, bits: int, e: int = DEFAULT_E) -> bytes:
+    """Seed 256 bit dari password memakai scrypt (sengaja lambat agar tebakan brute force mahal)."""
+    salt = PASSWORD_SALT + f"/{bits}/{e}".encode()
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def keypair_from_password(password: str, bits: int = 2048, e: int = DEFAULT_E) -> PrivateKey:
+    """Menurunkan pasangan kunci RSA dari password.
+
+    password --scrypt--> seed --DRBG--> p, q --> n, phi, e, d
+    Password yang sama (dengan ukuran kunci yang sama) selalu menghasilkan
+    pasangan kunci yang sama, jadi kunci privat cukup "disimpan" di ingatan.
+    """
+    if len(password) < MIN_PASSWORD_LEN:
+        raise ValueError(f"Password minimal {MIN_PASSWORD_LEN} karakter")
+    drbg = _HashDRBG(password_seed(password, bits, e))
+    return generate_keypair(bits, e, randbits=drbg.randbits)
 
 
 def load_key(text: str) -> PublicKey | PrivateKey:

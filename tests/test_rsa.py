@@ -129,3 +129,35 @@ def test_document_roundtrip(key, name, mode):
     assert visual.detect_format(sealed.ciphertext).startswith("Tidak dikenali")
     opened = container.open_(sealed.blob, key)
     assert opened.data == data and opened.sha256_ok and opened.meta["name"] == name
+
+
+# ---------------------------------------------------------------------------
+# Kunci dari password
+# ---------------------------------------------------------------------------
+
+def test_password_key_deterministic():
+    a = rsa_core.keypair_from_password("rahasia-kuliah", 1024)
+    b = rsa_core.keypair_from_password("rahasia-kuliah", 1024)
+    assert a == b
+    assert a.bits == 1024
+    assert rsa_core.is_probable_prime(a.p) and rsa_core.is_probable_prime(a.q)
+    assert (a.e * a.d) % a.phi == 1
+
+
+def test_password_key_differs_by_password_and_size():
+    a = rsa_core.keypair_from_password("rahasia-kuliah", 1024)
+    assert rsa_core.keypair_from_password("rahasia-kuliaH", 1024).n != a.n
+    assert rsa_core.keypair_from_password("rahasia-kuliah", 2048).n != a.n
+
+
+def test_password_key_roundtrip():
+    key = rsa_core.keypair_from_password("rahasia-kuliah", 1024)
+    data = b"pesan rahasia" * 50
+    blob = rsa_core.encrypt_bytes(data, key.public_key)
+    again = rsa_core.keypair_from_password("rahasia-kuliah", 1024)
+    assert rsa_core.decrypt_bytes(blob, again) == data
+
+
+def test_password_too_short():
+    with pytest.raises(ValueError):
+        rsa_core.keypair_from_password("pendek", 1024)

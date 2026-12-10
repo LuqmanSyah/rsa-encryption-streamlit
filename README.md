@@ -31,7 +31,8 @@ streamlit run app.py
 
 Buka http://localhost:8501. Alur pemakaian:
 
-1. Tab **Kunci**: bangkitkan pasangan kunci (atau muat dari file `.json`)
+1. Tab **Kunci**: bangkitkan pasangan kunci secara **acak** atau **dari password**
+   (atau muat dari file `.json`)
 2. Tab **Teks / Gambar / Suara / Video / Dokumen**: unggah file, pilih mode, tekan **Enkripsi**,
    lalu unduh file `.rsaenc`
 3. Di bagian **Dekripsi** pada tab yang sama: unggah file `.rsaenc` untuk mengembalikannya.
@@ -65,6 +66,19 @@ Jalankan tes: `pytest -q tests`
 
 Kunci publik = `(n, e)`, kunci privat = `(n, d)`.
 
+**Kunci dari password**: alih-alih memakai bilangan acak dari sistem operasi, `p` dan `q`
+dicari memakai generator deterministik yang diberi seed dari password:
+
+```
+password --scrypt--> seed 256 bit --SHA-256(seed || counter)--> p, q --> n, φ(n), e, d
+```
+
+Password yang sama dengan ukuran kunci yang sama selalu menghasilkan pasangan kunci yang sama,
+sehingga kunci privat bisa dibuat ulang tanpa menyimpan file. Saat dekripsi, aplikasi meminta password,
+membuat ulang kunci privatnya, lalu mencocokkan fingerprint kunci dengan fingerprint di header file
+`.rsaenc`. Jika tidak cocok, password dianggap salah. Password tetap satu untuk sepasang
+kunci, karena kunci publik dan privat saling terikat secara matematis (`d = e⁻¹ mod φ(n)`).
+
 **Enkripsi / dekripsi**: `c = mᵉ mod n` dan `m = cᵈ mod n`. Dekripsi memakai
 Chinese Remainder Theorem (CRT) sehingga sekitar 3–4x lebih cepat, dengan hasil yang sama.
 
@@ -93,3 +107,6 @@ dari library `pycryptodome`; seluruh bagian RSA ditulis sendiri.
 - Mode RSA murni lambat untuk file besar. Itulah alasan RSA di dunia nyata hanya
   dipakai untuk mengenkripsi kunci simetris.
 - Kunci privat disimpan sebagai JSON tanpa kata sandi.
+- Kunci dari password hanya sekuat password-nya. Salt-nya tetap (milik aplikasi), jadi
+  penyerang bisa mencoba menebak password secara offline dan membandingkan hasilnya dengan
+  kunci publik. scrypt memperlambat tebakan, tetapi password lemah tetap bisa ditebak.
